@@ -16,20 +16,23 @@ from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-# Localhost development only: relaxes OAuth scope ordering/addition from Google
-os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
-# Allow http://127.0.0.1 for local OAuth callback testing
-os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
-
 load_dotenv()
 
-
-
+GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
 GOOGLE_REDIRECT_URI = os.getenv(
     "GOOGLE_REDIRECT_URI", "http://127.0.0.1:8000/auth/callback"
-)
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://127.0.0.1:5173")
-SESSION_SECRET = os.getenv("SESSION_SECRET", "change-this-local-dev-secret")
+).strip()
+FRONTEND_URL = os.getenv("FRONTEND_URL", "http://127.0.0.1:5173").strip()
+SESSION_SECRET = os.getenv("SESSION_SECRET", "change-this-local-dev-secret").strip()
+
+IS_HTTPS = GOOGLE_REDIRECT_URI.startswith("https://") or FRONTEND_URL.startswith("https://")
+
+# Relax OAuth scope ordering/addition from Google
+os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
+# Allow http://127.0.0.1 only for local OAuth callback testing
+if not IS_HTTPS:
+    os.environ.setdefault("OAUTHLIB_INSECURE_TRANSPORT", "1")
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 FOLDER_MIME = "application/vnd.google-apps.folder"
@@ -45,16 +48,22 @@ app = FastAPI(title="Custom Google Drive API")
 app.add_middleware(
     SessionMiddleware,
     secret_key=SESSION_SECRET,
-    same_site="lax",
-    https_only=False,
+    same_site="none" if IS_HTTPS else "lax",
+    https_only=IS_HTTPS,
+)
+
+allowed_origins = list(
+    {
+        "http://127.0.0.1:5173",
+        "http://localhost:5173",
+        "https://gnssreelaya1509.github.io",
+        FRONTEND_URL.rstrip("/"),
+    }
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://127.0.0.1:5173",
-        "http://localhost:5173",
-    ],
+    allow_origins=allowed_origins,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -117,7 +126,7 @@ def build_oauth_flow(state: Optional[str] = None) -> Flow:
     if not GOOGLE_CLIENT_ID or not GOOGLE_CLIENT_SECRET:
         raise HTTPException(
             status_code=500,
-            detail="Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET in .env",
+            detail="Missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET in environment",
         )
     client_config = {
         "web": {
